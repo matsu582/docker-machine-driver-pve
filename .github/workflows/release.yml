@@ -26,6 +26,7 @@ jobs:
           && git config user.email 'github-actions[bot]@users.noreply.github.com'
       - name: Get Pages url
         id: pages
+        continue-on-error: true
         uses: actions/configure-pages@v2
         with:
           enablement: false
@@ -51,6 +52,8 @@ jobs:
           && export GOBIN="$(realpath ./tools)"
           && go install github.com/google/go-licenses@v1.6.0
       # Build release artifacts
+      - name: Test driver
+        run: go test ./cmd/docker-machine-driver-pve/...
       - run: mkdir -p ./release_artifacts
       - name: Build driver binaries
         run: >
@@ -65,13 +68,17 @@ jobs:
           (cd pkg/pve-node-driver && yarn version --new-version "${GITHUB_REF_NAME#v}" --no-git-tag-version)
           && yarn build-pkg pve-node-driver
       - name: Package Helm Chart
-        run: >
+        run: |
           CHECKSUM="$(sha256sum ./release_artifacts/docker-machine-driver-pve | cut -d' ' -f1)"
-          && yq -i ".nodeDriver.url = \"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/docker-machine-driver-pve\"" deploy/charts/pve-node-driver/values.yaml
-          && yq -i ".nodeDriver.checksum = \"${CHECKSUM}\"" deploy/charts/pve-node-driver/values.yaml
-          && yq -i ".uiPlugin.endpoint = \"${{ steps.pages.outputs.base_url }}/extensions/pve-node-driver/${GITHUB_REF_NAME#v}\"" deploy/charts/pve-node-driver/values.yaml
-          && cat deploy/charts/pve-node-driver/values.yaml
-          && helm package ./deploy/charts/pve-node-driver \
+          PAGES_BASE_URL="${{ steps.pages.outputs.base_url }}"
+          if [[ -z "${PAGES_BASE_URL}" ]]; then
+            PAGES_BASE_URL="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
+          fi
+          yq -i ".nodeDriver.url = \"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/docker-machine-driver-pve\"" deploy/charts/pve-node-driver/values.yaml
+          yq -i ".nodeDriver.checksum = \"${CHECKSUM}\"" deploy/charts/pve-node-driver/values.yaml
+          yq -i ".uiPlugin.endpoint = \"${PAGES_BASE_URL}/extensions/pve-node-driver/${GITHUB_REF_NAME#v}\"" deploy/charts/pve-node-driver/values.yaml
+          cat deploy/charts/pve-node-driver/values.yaml
+          helm package ./deploy/charts/pve-node-driver \
               --version "${GITHUB_REF_NAME#v}" \
               --app-version "${GITHUB_REF_NAME}" \
               --destination ./release_artifacts
@@ -93,14 +100,24 @@ jobs:
             --generate-notes \
             ./release_artifacts/*
       - name: Push artifacts to GitHub Pages
-        run: >
-          git checkout gh-pages --force
-          && helm repo index ./release_artifacts --merge ./index.yaml --url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
-          && cp ./release_artifacts/index.yaml ./index.yaml
-          && git add ./index.yaml
-          && mkdir -p "./extensions/pve-node-driver/${GITHUB_REF_NAME#v}/plugin"
-          && cp ./dist-pkg/pve-node-driver-${GITHUB_REF_NAME#v}/* "extensions/pve-node-driver/${GITHUB_REF_NAME#v}/plugin"
-          && (cd "extensions/pve-node-driver/${GITHUB_REF_NAME#v}" && find * -type f | sort) > "extensions/pve-node-driver/${GITHUB_REF_NAME#v}/files.txt"
-          && git add "extensions/pve-node-driver/${GITHUB_REF_NAME#v}"
-          && git commit -m "chore: update Helm repo index for ${GITHUB_REF_NAME}"
-          && git push origin gh-pages
+        run: |
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch origin gh-pages
+            git checkout -B gh-pages origin/gh-pages --force
+          else
+            git checkout --orphan gh-pages
+            git rm -rf .
+          fi
+          MERGE_ARGS=()
+          if [[ -f ./index.yaml ]]; then
+            MERGE_ARGS=(--merge ./index.yaml)
+          fi
+          helm repo index ./release_artifacts "${MERGE_ARGS[@]}" --url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          cp ./release_artifacts/index.yaml ./index.yaml
+          git add ./index.yaml
+          mkdir -p "./extensions/pve-node-driver/${GITHUB_REF_NAME#v}/plugin"
+          cp ./dist-pkg/pve-node-driver-${GITHUB_REF_NAME#v}/* "extensions/pve-node-driver/${GITHUB_REF_NAME#v}/plugin"
+          (cd "extensions/pve-node-driver/${GITHUB_REF_NAME#v}" && find * -type f | sort) > "extensions/pve-node-driver/${GITHUB_REF_NAME#v}/files.txt"
+          git add "extensions/pve-node-driver/${GITHUB_REF_NAME#v}"
+          git commit -m "chore: update Helm repo index for ${GITHUB_REF_NAME}"
+          git push origin gh-pages

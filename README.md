@@ -2,6 +2,8 @@
 
 This is a Docker/[Rancher Machine](https://github.com/rancher/machine) driver for [Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-environment/overview).
 
+> Fork での変更点・追加フラグ・導入手順は [docs/FORK.md](./docs/FORK.md) を参照してください。
+
 ## Demonstration
 
 > Click to view the video 👇
@@ -100,6 +102,8 @@ You can use [sample Ubuntu Server template](deploy/templates/ubuntu-server) for 
 | `--pve-token-secret`      | `PVE_TOKEN_SECRET`      | N/A (required)                     | Proxmox VE API Token secret.                                                                                         |
 | `--pve-resource-pool`     | `PVE_RESOURCE_POOL`     | N/A (required)                     | Proxmox VE Resource Pool name.                                                                                       |
 | `--pve-template`          | `PVE_TEMPLATE`          | N/A (required)                     | ID of the Proxmox VE template.                                                                                       |
+| `--pve-target-node`       | `PVE_TARGET_NODE`       | *unset*                            | Proxmox VE node to create the machine on; if empty, automatically selects the node with the most free memory.        |
+| `--pve-clone-storage`     | `PVE_CLONE_STORAGE`     | *unset*                            | Proxmox VE storage for full clone disks; ignored for linked clones.                                                  |
 | `--pve-full-clone`        | `PVE_FULL_CLONE`        | `false`                            | Forces full copy of all disks, even if underlying storage supports linked clones.                                    |
 | `--pve-iso-device`        | `PVE_ISO_DEVICE`        | N/A (required)                     | Bus/Device of the CD/DVD Drive to mount cloud-init ISO to (e.g. `scsi1`).                                            |
 | `--pve-network-interface` | `PVE_NETWORK_INTERFACE` | N/A (required)                     | Bus/Device of the network interface to read machine's IP address from (e.g. `net0`).                                 |
