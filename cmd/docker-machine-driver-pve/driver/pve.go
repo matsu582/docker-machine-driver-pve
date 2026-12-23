@@ -22,16 +22,38 @@ const (
 
 // Creates a new Proxmox VE virtual machine from the current template.
 func (d *Driver) createPVEVirtualMachine(ctx context.Context) (int, error) {
+	d.pveTargetNode = ""
+	d.pveRequiredMemory = 0
+
 	template, err := d.getPVETemplate(ctx)
 	if err != nil {
 		return -1, err
 	}
 
-	vmid, task, err := template.Clone(ctx, &proxmox.VirtualMachineCloneOptions{
+	targetNode, requiredMemory, err := d.resolvePVETargetNode(ctx, template)
+	if err != nil {
+		return -1, fmt.Errorf("failed to resolve Proxmox VE target node: %w", err)
+	}
+
+	if d.TargetNode == "" {
+		d.pveTargetNode = targetNode
+		d.pveRequiredMemory = requiredMemory
+	}
+
+	cloneOptions := &proxmox.VirtualMachineCloneOptions{
 		Name: d.MachineName,
 		Pool: d.ResourcePoolName,
 		Full: map[bool]uint8{false: 0, true: 1}[d.FullClone],
-	})
+	}
+	if storage := d.pveCloneStorage(); storage != "" {
+		cloneOptions.Storage = storage
+	}
+
+	if targetNode != template.Node {
+		cloneOptions.Target = targetNode
+	}
+
+	vmid, task, err := template.Clone(ctx, cloneOptions)
 	if err != nil {
 		return vmid, fmt.Errorf("failed to clone template ID='%d': %w", d.TemplateID, err)
 	}
@@ -41,6 +63,24 @@ func (d *Driver) createPVEVirtualMachine(ctx context.Context) (int, error) {
 	}
 
 	return vmid, nil
+}
+
+func (d *Driver) deletePVEVirtualMachineOnNode(ctx context.Context, vmid int, nodeName string) error {
+	vm, err := d.getPVEVirtualMachineOnNode(ctx, vmid, nodeName)
+	if err != nil {
+		return fmt.Errorf("failed to retrieve Proxmox VE virtual machine ID='%d' on node name='%s': %w", vmid, nodeName, err)
+	}
+
+	task, err := vm.Delete(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to remove Proxmox VE virtual machine ID='%d' on node name='%s': %w", vmid, nodeName, err)
+	}
+
+	if err := d.waitForPVETaskToSucceed(ctx, task); err != nil {
+		return fmt.Errorf("failed waiting for Proxmox VE virtual machine ID='%d' on node name='%s' to be removed: %w", vmid, nodeName, err)
+	}
+
+	return nil
 }
 
 // Returns the current Proxmox VE template.

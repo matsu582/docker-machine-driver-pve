@@ -19,6 +19,8 @@ import (
 
 var _ drivers.Driver = (*Driver)(nil)
 
+const maxPVEPlacementRetries = 5
+
 // Driver is the implementation of drivers.Driver interface.
 type Driver struct {
 	*drivers.BaseDriver
@@ -26,6 +28,10 @@ type Driver struct {
 
 	// Cached client for the Proxmox VE.
 	pveClient *proxmox.Client
+
+	pveTargetNode                   string
+	pveRequiredMemory               uint64
+	pvePlacementVerificationEnabled bool
 
 	// Proxmox VE ID of the current machine.
 	PVEMachineID *int
@@ -105,9 +111,14 @@ func (d *Driver) Create() error {
 
 	log.Info("Creating the machine...")
 
+	originalTags := slices.Clone(d.Tags)
 	retryBackoff := 1 // seconds
+	placementRetries := 0
 
 	for {
+		d.Tags = slices.Clone(originalTags)
+		d.pvePlacementVerificationEnabled = placementRetries < maxPVEPlacementRetries
+
 		vmid, err := d.createPVEVirtualMachine(context.TODO())
 		if err != nil {
 			if strings.Contains(err.Error(), "config file already exists") {
@@ -131,18 +142,36 @@ func (d *Driver) Create() error {
 
 		d.PVEMachineID = &vmid
 
-		break
-	}
+		if err := d.initialize(); err != nil {
+			if errors.Is(err, errPVEPlacementConflict) {
+				if deleteErr := d.deletePVEVirtualMachineOnNode(context.TODO(), vmid, d.pveTargetNode); deleteErr != nil {
+					return fmt.Errorf("failed to remove overcommitted Proxmox VE virtual machine ID='%d': %w", vmid, deleteErr)
+				}
 
-	if err := d.initialize(); err != nil {
-		if removeErr := d.Remove(); removeErr != nil {
-			return fmt.Errorf("failed to initialize the machine: %w; failed to remove uninitialized machine: %w", err, removeErr)
+				d.PVEMachineID = nil
+
+				log.Warn("Another machine was placed on the same Proxmox VE node, will retry...")
+
+				placementRetries++
+
+				//nolint:gosec // Weak number generator is good enough for this case
+				<-time.After(time.Duration(retryBackoff+rand.Intn(retryBackoff)) * time.Second)
+
+				// Double the backoff for next iteration
+				retryBackoff *= 2
+
+				continue
+			}
+
+			if removeErr := d.Remove(); removeErr != nil {
+				return fmt.Errorf("failed to initialize the machine: %w; failed to remove uninitialized machine: %w", err, removeErr)
+			}
+
+			return fmt.Errorf("failed to initialize the machine: %w; machine was removed successfully", err)
 		}
 
-		return fmt.Errorf("failed to initialize the machine: %w; machine was removed successfully", err)
+		return nil
 	}
-
-	return nil
 }
 
 // Initializes the current machine.
@@ -172,6 +201,10 @@ func (d *Driver) initialize() error {
 	log.Info("Configuring machine hardware...")
 
 	if err := d.setupHardware(context.TODO()); err != nil {
+		return err
+	}
+
+	if err := d.verifyPVEPlacement(context.TODO()); err != nil {
 		return err
 	}
 
@@ -369,6 +402,10 @@ func (d *Driver) Kill() error {
 
 // Remove implements drivers.Driver.
 func (d *Driver) Remove() error {
+	if d.PVEMachineID == nil {
+		return d.removePVEMachineByName(context.TODO())
+	}
+
 	err := d.Kill()
 	if err != nil {
 		return err

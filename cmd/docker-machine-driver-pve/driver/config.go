@@ -18,6 +18,8 @@ const (
 	flagTokenSecret      = "pve-token-secret"
 	flagResourcePool     = "pve-resource-pool"
 	flagTemplateID       = "pve-template"
+	flagTargetNode       = "pve-target-node"
+	flagCloneStorage     = "pve-clone-storage"
 	flagISODevice        = "pve-iso-device"
 	flagNetworkInterface = "pve-network-interface"
 	flagSSHUser          = "pve-ssh-user"
@@ -55,6 +57,12 @@ type config struct {
 
 	// ID of the Proxmox VE template.
 	TemplateID int
+
+	// Proxmox VE node to create the machine on.
+	TargetNode string
+
+	// Proxmox VE storage to place full clone disks on.
+	CloneStorage string
 
 	// Bus/Device of the CD/DVD Drive to mount cloud-init ISO to (e.g. 'scsi1').
 	ISODeviceName string
@@ -114,6 +122,16 @@ func (d *Driver) GetCreateFlags() []mcnflag.Flag {
 			Name:   flagTemplateID,
 			EnvVar: flagEnvVarFromFlagName(flagTemplateID),
 			Usage:  "ID of the Proxmox VE template",
+		},
+		mcnflag.StringFlag{
+			Name:   flagTargetNode,
+			EnvVar: flagEnvVarFromFlagName(flagTargetNode),
+			Usage:  "Proxmox VE node to create the machine on; if empty, the node with the most free memory after subtracting memory allocated to VMs is selected",
+		},
+		mcnflag.StringFlag{
+			Name:   flagCloneStorage,
+			EnvVar: flagEnvVarFromFlagName(flagCloneStorage),
+			Usage:  "Proxmox VE storage for the disks of a full clone; ignored for linked clones",
 		},
 		mcnflag.StringFlag{
 			Name:   flagISODevice,
@@ -202,6 +220,9 @@ func (d *Driver) SetConfigFromFlags(opts drivers.DriverOptions) error {
 	if d.TemplateID <= 0 {
 		return fmt.Errorf("flag '--%s' is required and must be >= 0", flagTemplateID)
 	}
+
+	d.TargetNode = strings.TrimSpace(opts.String(flagTargetNode))
+	d.CloneStorage = strings.TrimSpace(opts.String(flagCloneStorage))
 
 	d.ISODeviceName = strings.ToLower(opts.String(flagISODevice))
 	if d.ISODeviceName == "" {
